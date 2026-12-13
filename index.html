@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ar"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}</style></head><body>
+<title>روبوت الخدمة 3D</title>
+<meta name="claude:search" content="نموذج ثلاثي الأبعاد لروبوت خدمة ارتفاعه 120 سم من صناديق ببروز على كل الحواف وإضاءة RGB مخفية. تقدر تلفه وتغير لون الإضاءة وتحرك الدراعين.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap">
+<style>
+:root{--bg:#171b22;--panel:#222833;--fg:#e8ecf2;--mute:#9aa5b5;--line:#384151;--accent:#3da5ff;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:Cairo,system-ui,sans-serif}
+main{direction:rtl;max-width:1000px;margin:auto;padding-block:16px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font-size:20px;margin:0}p{margin:2px 0 10px;color:var(--mute)}
+#view{height:min(68vh,620px);min-height:380px;border:1px solid var(--line);border-radius:6px;overflow:hidden;touch-action:none;cursor:grab}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.row b{min-width:64px;font-size:13px;color:var(--mute)}
+button{font:inherit;font-size:13px;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:4px 12px;cursor:pointer}
+button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+input[type=color]{width:44px;height:32px;background:none;border:1px solid var(--line)}
+label{font-size:13px;display:flex;gap:6px;align-items:center}
+:focus-visible{outline:2px solid var(--accent)}
+</style>
+<main>
+<h1>روبوت الخدمة، ارتفاع 120 سم</h1>
+<p>اسحب عشان تلف حواليه، وقرّب بالعجلة أو بصباعين. البروز على كل الحواف، والشريط مستخبي وراه.</p>
+<div id="view"></div>
+<div class="row" id="views"><b>المنظر</b></div>
+<div class="row" id="fx"><b>الإضاءة</b><input type="color" id="color" value="#1e90ff" aria-label="لون الإضاءة"></div>
+<div class="row" id="face"><b>الوش</b></div>
+<div class="row" id="room"><b>الأوضة</b></div>
+<div class="row"><b>الدراعين</b><label>الكتف<input type="range" id="sh" min="0" max="150" value="0"></label><label>الكوع<input type="range" id="el" min="0" max="120" value="0"></label></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const T=THREE,$=id=>document.getElementById(id),view=$('view');
+const R=new T.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));view.appendChild(R.domElement);
+const scene=new T.Scene(),cam=new T.PerspectiveCamera(32,1,1,2000);
+const ctl=new T.OrbitControls(cam,R.domElement);ctl.target.set(0,60,0);ctl.enablePan=false;ctl.minDistance=60;ctl.maxDistance=500;ctl.maxPolarAngle=1.6;
+const hemi=new T.HemisphereLight(0xffffff,0x444a55,.5),sun=new T.DirectionalLight(0xffffff,.4);sun.position.set(80,180,120);scene.add(hemi,sun);
+const std=(c,r=.6)=>new T.MeshStandardMaterial({color:c,roughness:r});
+const white=std(0xeef0f2),panel=std(0xd9dde2),dark=std(0x2a2f37),black=std(0x0b0d10,.3);
+const led=new T.MeshBasicMaterial({color:0x1e90ff});
+function box(w,h,d,m,x,y,z,p){const o=new T.Mesh(new T.BoxGeometry(w,h,d),m);o.position.set(x,y,z);(p||scene).add(o);return o}
+/* glow: alpha fades inward from the four edges */
+function glowTex(w,h){const s=6,c=document.createElement('canvas');c.width=w*s;c.height=h*s;const g=c.getContext('2d'),n=5*s,W=c.width,H=c.height;
+ [[0,0,n,0,0,0,n,H],[W,0,W-n,0,W-n,0,n,H],[0,0,0,n,0,0,W,n],[0,H,0,H-n,0,H-n,W,n]].forEach(a=>{const q=g.createLinearGradient(a[0],a[1],a[2],a[3]);q.addColorStop(0,'rgba(255,255,255,.95)');q.addColorStop(.35,'rgba(255,255,255,.45)');q.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=q;g.fillRect(a[4],a[5],a[6],a[7])});
+ return new T.CanvasTexture(c)}
+const glows=[];
+/* one box: recessed panels, protruding frame on all 12 edges, LED hidden behind the lip */
+function module(W,H,D,cy,hole,lit=true,lip=4){
+ const g=new T.Group();g.position.y=cy;scene.add(g);
+ const faces=[[W,H,D,0,0],[W,H,D,Math.PI,0],[D,H,W,Math.PI/2,0],[D,H,W,-Math.PI/2,0],[W,D,H,0,-Math.PI/2],[W,D,H,0,Math.PI/2]];
+ faces.forEach((f,i)=>{const [w,h,d,ry,rx]=f,F=new T.Group();F.rotation.set(rx,ry,0);g.add(F);
+  const z=d/2-2,pw=w-2,ph=h-2;
+  if(i===0&&hole){const {hw,hh,y}=hole,top=ph/2-(y+hh/2),bot=(y-hh/2)+ph/2,side=(pw-hw)/2;
+   box(pw,top,.6,panel,0,ph/2-top/2,z-.3,F);box(pw,bot,.6,panel,0,-ph/2+bot/2,z-.3,F);
+   box(side,hh,.6,panel,-(hw+side)/2,y,z-.3,F);box(side,hh,.6,panel,(hw+side)/2,y,z-.3,F);}
+  else box(pw,ph,.6,panel,0,0,z-.3,F);
+  /* front lip 4 cm wide */
+  [[w,lip,0,h/2-lip/2],[w,lip,0,-h/2+lip/2],[lip,h-2*lip,w/2-lip/2,0],[lip,h-2*lip,-w/2+lip/2,0]].forEach(b=>box(b[0],b[1],.8,white,b[2],b[3],d/2-.4,F));
+  /* corner post under the lip */
+  [[w,1.6,0,h/2-.8],[w,1.6,0,-h/2+.8],[1.6,h-3.2,w/2-.8,0],[1.6,h-3.2,-w/2+.8,0]].forEach(b=>box(b[0],b[1],2.4,white,b[2],b[3],d/2-1.9,F));
+  if(!lit)return;
+  [[w-4.4,.5,0,h/2-2.2],[w-4.4,.5,0,-h/2+2.2],[.5,h-4.4,w/2-2.2,0],[.5,h-4.4,-w/2+2.2,0]].forEach(b=>box(b[0],b[1],.4,led,b[2],b[3],z+.2,F));
+  const gm=new T.MeshBasicMaterial({map:glowTex(w-4,h-4),transparent:true,depthWrite:false,color:0x1e90ff});glows.push(gm);
+  let geo=new T.PlaneGeometry(w-4,h-4);
+  if(i===0&&hole){const s=new T.Shape(),a=(w-4)/2,b=(h-4)/2,{hw,hh,y}=hole;s.moveTo(-a,-b);s.lineTo(a,-b);s.lineTo(a,b);s.lineTo(-a,b);
+   const p=new T.Path(),x=Math.min(hw/2,a-.01);p.moveTo(-x,y-hh/2);p.lineTo(-x,y+hh/2);p.lineTo(x,y+hh/2);p.lineTo(x,y-hh/2);s.holes.push(p);
+   geo=new T.ShapeGeometry(s);const P=geo.attributes.position,uv=geo.attributes.uv;for(let k=0;k<P.count;k++)uv.setXY(k,(P.getX(k)+a)/(2*a),(P.getY(k)+b)/(2*b));}
+  const m=new T.Mesh(geo,gm);m.position.z=z+.05;F.add(m);
+ });
+ return g}
+module(45,10,50,15,null,true,3);
+module(35,77,30,58.5);
+/* tablet: vertical, flush with the body wall */
+const tab=new T.Group();tab.position.set(0,85,12.7);scene.add(tab);
+box(25,17,1,black,0,0,0,tab);
+function screen(w,h,draw){const c=document.createElement('canvas');c.width=w*20;c.height=h*20;draw(c.getContext('2d'),c.width,c.height);return new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:new T.CanvasTexture(c)}))}
+const ts=screen(23,15,(g,w,h)=>{g.fillStyle='#10213a';g.fillRect(0,0,w,h);g.fillStyle='#fff';g.font='bold 80px sans-serif';g.textAlign='center';g.fillText('أهلاً بيك',w/2,h/2+25)});ts.position.z=.55;tab.add(ts);
+/* head: two round eye screens and one mouth screen */
+/* head: capsule 40 x 20, full black visor, tilted 10 deg up, side ears */
+box(10,5,10,dark,0,99,0);
+const head=new T.Group();head.position.set(0,109.8,0);head.rotation.x=-10*Math.PI/180;scene.add(head);
+function capsule(w,h,d,bev,m,z){const x=w/2-bev,y=h/2-bev,r=y*.95,p=new T.Shape();p.moveTo(-x+r,-y);p.lineTo(x-r,-y);p.quadraticCurveTo(x,-y,x,-y+r);p.lineTo(x,y-r);p.quadraticCurveTo(x,y,x-r,y);p.lineTo(-x+r,y);p.quadraticCurveTo(-x,y,-x,y-r);p.lineTo(-x,-y+r);p.quadraticCurveTo(-x,-y,-x+r,-y);
+ const g=new T.ExtrudeGeometry(p,{depth:d,bevelThickness:bev,bevelSize:bev,bevelSegments:4,curveSegments:32});g.translate(0,0,z);const o=new T.Mesh(g,m);head.add(o);return o}
+capsule(40,20,20,1,white,-10);
+capsule(36,17,.3,.3,std(0x05080c,.12),11.1);
+function live(geo,w,h,x,y){const cv=document.createElement('canvas');cv.width=w;cv.height=h;const tx=new T.CanvasTexture(cv),m=new T.Mesh(geo,new T.MeshBasicMaterial({map:tx}));m.position.set(x,y,11.75);head.add(m);return{g:cv.getContext('2d'),tx}}
+const eyes=[-7.5,7.5].map(x=>live(new T.CircleGeometry(5,48),200,200,x,2.2));
+const mouth=live(new T.PlaneGeometry(16,4.4),360,100,0,-5.4);
+[-1,1].forEach(s=>{const e=new T.Mesh(new T.CylinderGeometry(5.5,5.5,2.5,48),white);e.rotation.z=Math.PI/2;e.position.set(s*21,0,0);head.add(e);
+ const ring=new T.Mesh(new T.TorusGeometry(3.6,.5,12,48),led);ring.rotation.y=Math.PI/2;ring.position.set(s*22.3,0,0);head.add(ring)});
+let mood='talk';
+function drawFace(t){const blink=!still&&t%4<.15;
+ eyes.forEach(({g,tx})=>{g.fillStyle='#05080c';g.fillRect(0,0,200,200);g.strokeStyle=g.fillStyle='#5cc8ff';g.lineWidth=20;g.lineCap='round';
+  if(blink){g.beginPath();g.moveTo(50,100);g.lineTo(150,100);g.stroke()}
+  else if(mood==='happy'){g.beginPath();g.arc(100,125,52,Math.PI*1.1,Math.PI*1.9);g.stroke()}
+  else{g.beginPath();g.ellipse(100,mood==='sad'?120:100,42,mood==='sad'?34:56,0,0,7);g.fill()}
+  tx.needsUpdate=true});
+ const {g,tx}=mouth;g.fillStyle='#05080c';g.fillRect(0,0,360,100);g.strokeStyle=g.fillStyle='#5cc8ff';g.lineWidth=10;g.lineCap='round';g.beginPath();
+ if(mood==='talk'){const o=still?18:6+30*Math.abs(Math.sin(t*9)*Math.sin(t*3.7));g.ellipse(180,50,60,o,0,0,7);g.fill()}
+ else{if(mood==='happy')g.arc(180,-5,80,Math.PI*.25,Math.PI*.75);else if(mood==='sad')g.arc(180,125,80,Math.PI*1.25,Math.PI*1.75);else{g.moveTo(130,50);g.lineTo(230,50)}g.stroke()}
+ tx.needsUpdate=true}
+/* arms: 45 cm */
+const arms=[-1,1].map(s=>{const sh=new T.Group();sh.position.set(s*21.5,90,0);scene.add(sh);
+ box(4,7,7,dark,-s*2,0,0,sh);box(6,19,6,white,s*1,-10,0,sh);
+ const el=new T.Group();el.position.set(s*1,-21,0);sh.add(el);box(5,4,5,dark,0,0,0,el);box(5.5,17,5.5,white,0,-10,0,el);
+ box(6,2,4,dark,0,-19.5,0,el);[-2.2,2.2].forEach(x=>box(1.2,5,3,dark,x,-22.5,0,el));return{sh,el}});
+/* wheels */
+function wheel(r,w,x,y,z){const t=new T.Mesh(new T.CylinderGeometry(r,r,w,40),black);t.rotation.z=Math.PI/2;t.position.set(x,y,z);scene.add(t);
+ const h=new T.Mesh(new T.CylinderGeometry(r*.45,r*.45,w+.4,32),std(0x9aa0a8,.35));h.rotation.z=Math.PI/2;h.position.copy(t.position);scene.add(h)}
+[-1,1].forEach(s=>{wheel(7.5,5,s*25,7.5,-14);wheel(3.75,3,s*16,3.75,18);box(5,1,5,dark,s*16,9.5,18);box(.8,6,3,dark,s*18,6.5,18)});
+const floor=new T.GridHelper(300,30,0x3a4352,0x2a313d);scene.add(floor);
+/* UI */
+function group(id,items,on,first){const bs=items.map((it,i)=>{const b=document.createElement('button');b.textContent=it[0];b.onclick=()=>{bs.forEach(x=>x.setAttribute('aria-pressed',x===b));on(it[1])};b.setAttribute('aria-pressed',i===first);$(id).appendChild(b);return b})}
+const look=a=>{if(a==='head'){ctl.target.set(0,108,0);cam.position.set(45,112,100)}else{const d=view.clientWidth<500?330:275;ctl.target.set(0,60,0);cam.position.set(Math.sin(a)*d,95,Math.cos(a)*d)}ctl.update()};
+group('views',[['3/4',.6],['أمام',0],['جنب',Math.PI/2],['ورا',Math.PI],['قرّب الراس','head']],look,0);
+group('face',[['بيتكلم','talk'],['ساكت','idle'],['فرحان','happy'],['زعلان','sad']],v=>mood=v,0);
+let mode='static';
+group('fx',[['ثابت','static'],['تنفس','breathe'],['قوس قزح','rainbow'],['إطفاء','off']],v=>mode=v,0);
+const room=dim=>{hemi.intensity=dim?.65:.85;sun.intensity=dim?.45:.5;scene.background=new T.Color(dim?0x1b2029:0xbfc5ce)};
+group('room',[['ضلمة',true],['منورة',false]],room,0);room(true);
+function size(){const w=view.clientWidth,h=view.clientHeight;R.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()}
+addEventListener('resize',size);size();look(.6);
+const c=new T.Color(),still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+R.setAnimationLoop(t=>{t/=1000;let k=1;c.set($('color').value);
+ if(mode==='rainbow')c.setHSL(still?.6:(t*.12)%1,.9,.55);
+ if(mode==='breathe'&&!still)k=.15+.85*(.5+.5*Math.sin(t*2));
+ if(mode==='off')k=0;
+ led.color.copy(c).multiplyScalar(k);if(!k)led.color.set(0x55595f);
+ glows.forEach(m=>{m.color.copy(c);m.opacity=k*.85});
+ arms.forEach(a=>{a.sh.rotation.x=-$('sh').value*Math.PI/180;a.el.rotation.x=-$('el').value*Math.PI/180});
+ drawFace(t);
+ R.render(scene,cam)});
+</script>
+
+</body></html>
